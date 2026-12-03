@@ -182,5 +182,5 @@ This puts every Proxmox file it edited back exactly as it was.
 
 <p align="center"><sub>
 MIT licence. Fonts (Inter, JetBrains Mono, Space Grotesk) are under the SIL Open Font License.<br>
-Not affiliated with Proxmox Server Solutions GmbH. Thanks to <a href="https://github.com/IT-BAER/proxmorph">ProxMorph</a> for the idea.
+Not affiliated with Proxmox Server Solutions GmbH.
 </sub></p>
