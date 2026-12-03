@@ -26,6 +26,7 @@
 |---|---|
 | **26 themes** | Marleybop, Nord, Catppuccin, Gruvbox, Solarized, GitHub, Rosé Pine, Everforest, Ayu, Dracula, Tokyo Night, One Dark, Monokai, Kanagawa |
 | **Picker in the UI** | Preview a theme live, then set accent, corners, density, font and logo. Saved per browser, so everyone gets their own |
+| **Your own logo and title** | Put a company logo and name in the header, with the Proxmox version kept beside it |
 | **Temperatures** | Optional CPU, drive, chipset and fan readings on the node Summary, straight from the kernel |
 | **Survives updates** | An apt hook puts the edits back after a Proxmox package update |
 | **Fully reversible** | `pvetheme uninstall` restores every Proxmox file byte for byte |
@@ -111,12 +112,46 @@ Run on the node as root.
 | `pvetheme default <name>` | Theme for browsers that have not picked one (`none` = Proxmox's own) |
 | `pvetheme options accent=#3b82f6 radius=round logo=accent` | Starting options for every browser: `accent`, `radius`, `density`, `font`, `logo` (`reset` to clear) |
 | `pvetheme font "Family" [file.woff2]` | Font for every browser; with a file it is served from the node (`none` to clear) |
+| `pvetheme logo <file.svg\|.png>` | Your logo in the page header instead of the Proxmox one (`none` to clear) |
+| `pvetheme title "Acme Cloud"` | Your title in place of "Virtual Environment"; the version stays beside it, smaller (`none` to clear) |
+| `pvetheme upload on` | Let node admins set the logo and title from the theme picker (`off` to remove) |
 | `pvetheme sensors on` | Show temperatures and fan speeds on the node Summary (`off` to remove) |
 | `pvetheme new <name> [copy-from]` | Start your own theme |
 | `pvetheme reapply` | Rebuild after editing a theme |
 | `pvetheme status` | Show what is installed |
 | `pvetheme update` | Install the newest version (`check` only looks) |
 | `pvetheme uninstall` | Remove everything |
+
+## Your own logo and title
+
+```bash
+pvetheme logo /root/acme.svg
+pvetheme title "Acme Cloud"
+```
+
+![A header with a company logo and title](docs/shots/dark/brand-header.png)
+
+The header then shows your logo and title with the version beside it, and the browser tab says *Acme Cloud* instead of
+*Proxmox Virtual Environment*. This is for the whole node: everyone sees it, whichever theme they pick (Proxmox's own
+themes too). Use an SVG or PNG up to 1 MB, about 200 × 35 px or the same shape; it is scaled to fit. Pick one that reads
+on both light and dark backgrounds. An SVG is served from the node as it is, so use one you made or trust.
+
+### Set it from the web UI
+
+```bash
+pvetheme upload on
+```
+
+This adds a **Header for everyone on _node_** section to the theme picker, shown only to users who may change the node
+(`Sys.Modify` on `/nodes/<node>`); the server checks that permission again on every change. Type a title, choose an image
+file or paste its URL, and click Apply. SVG, PNG, JPG, WebP and GIF all work: the browser redraws the image as a PNG at
+header size before sending it, so what reaches the node is always a plain PNG under 300 KB. A URL is loaded by your
+browser, not the node, so it works for sites that allow other pages to load their images (most CDNs, GitHub and
+Wikimedia do); for any other site, download the image and upload the file. Nothing is rebuilt and nothing restarts; other people see it on their next page load.
+
+It works by adding a small API module (`/nodes/<node>/marleybop-brand`) and two lines that mount it in the node API code.
+Both are compiled before they are installed and checked against the live API afterwards. `pvetheme upload off` takes
+them out again and leaves any logo and title you set. In a cluster, each node keeps its own.
 
 ## Make your own theme
 

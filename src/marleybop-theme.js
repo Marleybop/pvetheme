@@ -6,6 +6,8 @@
  *    preview, plus the options. If anything in it fails, the stock dialog opens instead.
  * 4. Shows temperatures and fan speeds on the node Summary when the node provides them
  *    ("pvetheme sensors on"). This part works with any theme.
+ * 5. Puts the node's own logo and title in the page header ("pvetheme logo" / "pvetheme title"),
+ *    with the Proxmox version kept beside the title. This part works with any theme too.
  *
  * Parts 1 and 2 do nothing unless one of this engine's themes is active (it sets --mb-theme).
  * install.sh prepends "window.MarleybopThemes = {version, themes}" to this file.
@@ -90,9 +92,152 @@
     // The Proxmox logo is an <img> of a two-colour SVG, which CSS cannot recolour. With the
     // "accent" option a copy of it is put inline instead: the X takes the accent colour, the
     // lettering the theme's text colour. Turning the option off shows the original image again.
+    // Branding ("pvetheme logo" / "pvetheme title", or the upload in the picker) applies with every
+    // theme, Proxmox's own too. It lives in marleybop-brand.js on the node, fetched fresh on every
+    // page load so a change reaches everyone at once; the last copy is kept in this browser so the
+    // header can be painted straight away. The logo is only ever shown as an <img>.
+    var BRAND_KEY = 'marleybop-brand';
+    var brandLogo = '';
+    var brandTitle = '';
+    var brandUpload = false; // "pvetheme upload on": the picker may offer the upload
+    var setBrand = function (b) {
+        b = b && typeof b === 'object' ? b : {};
+        brandUpload = b.upload === true;
+        brandLogo = typeof b.logo === 'string' && /^marleybop-userlogo\.(svg|png)(\?v=\d+)?$/.test(b.logo)
+            ? '/pwt/themes/' + b.logo : '';
+        brandTitle = typeof b.title === 'string' ? b.title.slice(0, 40) : '';
+    };
+    try {
+        setBrand(JSON.parse(window.localStorage.getItem(BRAND_KEY) || '{}'));
+    } catch (e) {
+        setBrand({});
+    }
+    var paintBrandLogo = function () {
+        Ext.Array.each(document.querySelectorAll('img[src*="proxmox_logo.svg"], img[data-mb-src]'), function (img) {
+            var box = img.parentNode;
+            if (!brandLogo) {
+                // branding removed: back to the Proxmox logo and its link
+                if (img.hasAttribute('data-mb-src')) {
+                    img.setAttribute('src', img.getAttribute('data-mb-src'));
+                    img.removeAttribute('data-mb-src');
+                    img.setAttribute('alt', 'Proxmox');
+                    img.style.width = '';
+                    img.style.height = '';
+                    img.style.filter = '';
+                    if (box && box.hasAttribute('data-mb-href')) {
+                        box.setAttribute('href', box.getAttribute('data-mb-href'));
+                        box.setAttribute('target', '_blank');
+                        box.removeAttribute('data-mb-href');
+                    }
+                }
+                return;
+            }
+            var cur = box.querySelector('svg.mb-logo');
+            if (cur) {
+                box.removeChild(cur);
+            }
+            if (!img.hasAttribute('data-mb-src')) {
+                img.setAttribute('data-mb-src', img.getAttribute('src'));
+            }
+            img.style.display = '';
+            // the stock logo component sizes its link, not the image: fit ours inside that box
+            // (the upload is drawn at twice the header size, for high-DPI screens)
+            img.style.width = (box && box.clientWidth ? box.clientWidth : 172) + 'px';
+            img.style.height = (box && box.clientHeight ? box.clientHeight : 30) + 'px';
+            img.style.objectFit = 'contain';
+            img.style.objectPosition = 'left center';
+            // dark themes invert the logo image (the stock logo is drawn for light backgrounds): show ours as it is
+            img.style.filter = 'none';
+            img.setAttribute('src', brandLogo);
+            img.setAttribute('alt', brandTitle || 'Logo');
+            // the stock logo links to proxmox.com
+            if (box && box.tagName === 'A' && box.hasAttribute('href')) {
+                box.setAttribute('data-mb-href', box.getAttribute('href'));
+                box.removeAttribute('href');
+                box.removeAttribute('target');
+            }
+        });
+    };
+    // "Acme Cloud  PVE 9.1.1" in place of "Virtual Environment 9.1.1"; false when there is no title
+    var paintVersionInfo = function (ui) {
+        ui = ui || (window.Ext && Ext.getCmp && Ext.getCmp('versioninfo'));
+        if (!ui || !ui.update) {
+            return false;
+        }
+        var v = window.PVE && PVE.VersionInfo ? PVE.VersionInfo.version : '';
+        if (!brandTitle) {
+            if (ui.mbBranded) {
+                ui.mbBranded = false;
+                ui.update('Virtual Environment' + (v ? ' ' + Ext.String.htmlEncode(v) : ''));
+            }
+            return false;
+        }
+        ui.mbBranded = true;
+        ui.update('<span style="font-weight:600">' + Ext.String.htmlEncode(brandTitle) + '</span>' +
+            (v ? '<span style="font-size:11px;opacity:.65;margin-left:8px;letter-spacing:.02em">PVE ' + Ext.String.htmlEncode(v) + '</span>' : ''));
+        if (ui.updateLayout) {
+            ui.updateLayout();
+        }
+        return true;
+    };
+    var tabTitleStock = '';
+    var paintTabTitle = function () {
+        if (brandTitle && /Proxmox Virtual Environment/.test(document.title)) {
+            tabTitleStock = document.title;
+            document.title = document.title.replace(/Proxmox Virtual Environment/g, brandTitle);
+        } else if (!brandTitle && tabTitleStock) {
+            document.title = tabTitleStock;
+            tabTitleStock = '';
+        }
+    };
+    var paintBrand = function () {
+        paintLogo(loadOptions().logo === 'accent');
+        paintVersionInfo();
+        paintTabTitle();
+    };
+    // fetch the node's current branding; repaint when it differs from the copy painted first
+    var refreshBrand = function (done) {
+        if (!window.fetch) {
+            return;
+        }
+        window.fetch('/pwt/themes/marleybop-brand.js?_=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' })
+            .then(function (r) {
+                return r.ok ? r.text() : '{}';
+            })
+            .then(function (text) {
+                var b;
+                try {
+                    b = JSON.parse(text);
+                } catch (e) {
+                    b = {};
+                }
+                var before = brandLogo + '|' + brandTitle;
+                setBrand(b);
+                try {
+                    window.localStorage.setItem(BRAND_KEY, JSON.stringify(b));
+                } catch (e) {
+                    /* private mode */
+                }
+                if (before !== brandLogo + '|' + brandTitle && window.Ext && Ext.isReady) {
+                    paintBrand();
+                }
+                if (done) {
+                    done(b);
+                }
+            })
+            .catch(function () {
+                /* keep what was painted */
+            });
+    };
+
     var logoCache = {};
     var logoWanted = false;
     var paintLogo = function (on) {
+        // a node logo replaces the Proxmox one; with none, this puts the Proxmox one back if needed
+        paintBrandLogo();
+        if (brandLogo) {
+            return;
+        }
         logoWanted = !!on && active();
         Ext.Array.each(document.querySelectorAll('img[src*="proxmox_logo.svg"]'), function (img) {
             var box = img.parentNode;
@@ -498,6 +643,8 @@
                             {
                                 xtype: 'fieldcontainer',
                                 fieldLabel: gettext('Logo'),
+                                // a node with its own logo (pvetheme logo) has nothing to recolour
+                                hidden: !!brandLogo,
                                 items: [seg('logo', [['original', 'Original'], ['accent', 'Theme colours']])],
                             },
                             {
@@ -528,9 +675,13 @@
                                 margin: '2 0 6 0',
                                 html: gettext('These options are saved in this browser and apply to the themes with a preview card.'),
                             },
+                            me.brandPanel(),
                         ],
                     },
                 ];
+                if (me.canBrand) {
+                    me.height = 795;
+                }
                 me.buttons = [
                     {
                         text: gettext('Reset'),
@@ -555,12 +706,15 @@
                     {
                         text: gettext('Apply'),
                         handler: function () {
-                            me.applied = true;
-                            saveOptions(me.options);
-                            var expire = Ext.Date.add(new Date(), Ext.Date.YEAR, 10);
-                            Ext.util.Cookies.set(me.cookieName, me.themeKey, expire);
-                            me.mask(gettext('Please wait...'), 'x-mask-loading');
-                            window.location.reload();
+                            // the node header first, when it was changed; a failure keeps the window open
+                            me.saveBrand(function () {
+                                me.applied = true;
+                                saveOptions(me.options);
+                                var expire = Ext.Date.add(new Date(), Ext.Date.YEAR, 10);
+                                Ext.util.Cookies.set(me.cookieName, me.themeKey, expire);
+                                me.mask(gettext('Please wait...'), 'x-mask-loading');
+                                window.location.reload();
+                            });
                         },
                     },
                 ];
@@ -570,6 +724,272 @@
                         endPreview();
                         applyOptions(me.saved, me.startKey);
                     }
+                });
+            },
+
+            // The node's header (logo and title) for everyone: only when "pvetheme upload on" added the
+            // API for it and this user may change the node. The server checks the permission again.
+            brandPanel: function () {
+                var me = this;
+                var caps = Ext.state && Ext.state.Manager ? Ext.state.Manager.get('GuiCap') : null;
+                me.canBrand = !!(brandUpload && Proxmox.NodeName && caps && caps.nodes && caps.nodes['Sys.Modify']);
+                me.brandPng = null;
+                me.brandDelete = false;
+                return {
+                    xtype: 'fieldset',
+                    itemId: 'brandSet',
+                    hidden: !me.canBrand,
+                    title: Ext.String.htmlEncode(Ext.String.format(gettext('Header for everyone on {0}'), Proxmox.NodeName || '')),
+                    padding: '2 10 8 10',
+                    items: [
+                        {
+                            xtype: 'textfield',
+                            itemId: 'brandTitle',
+                            fieldLabel: gettext('Title'),
+                            labelWidth: 80,
+                            width: 440,
+                            emptyText: 'Virtual Environment',
+                            value: brandTitle,
+                            maxLength: 40,
+                            regex: /^[A-Za-z0-9 &()._,+:\/-]*$/,
+                            regexText: gettext('Letters, digits, spaces and & ( ) . _ , + : / - only'),
+                        },
+                        {
+                            xtype: 'fieldcontainer',
+                            fieldLabel: gettext('Logo'),
+                            labelWidth: 80,
+                            layout: { type: 'hbox', align: 'middle' },
+                            items: [
+                                {
+                                    xtype: 'component',
+                                    itemId: 'brandPreview',
+                                    width: 200,
+                                    height: 35,
+                                    style: 'border-radius:4px;background:rgba(128,128,128,.14)',
+                                },
+                                {
+                                    xtype: 'filefield',
+                                    itemId: 'brandFile',
+                                    buttonOnly: true,
+                                    buttonText: gettext('Choose file'),
+                                    margin: '0 0 0 10',
+                                    listeners: {
+                                        afterrender: function (f) {
+                                            f.fileInputEl.set({ accept: 'image/png,image/svg+xml,image/jpeg,image/webp,image/gif,.png,.svg,.jpg,.jpeg,.webp,.gif' });
+                                        },
+                                        change: function (f) {
+                                            var files = f.fileInputEl.dom.files;
+                                            me.readLogo(files && files[0]);
+                                        },
+                                    },
+                                },
+                                {
+                                    xtype: 'button',
+                                    text: gettext('Remove'),
+                                    ui: 'default-toolbar',
+                                    margin: '0 0 0 6',
+                                    handler: function () {
+                                        me.brandPng = null;
+                                        me.brandDelete = true;
+                                        me.showBrandPreview('');
+                                    },
+                                },
+                            ],
+                        },
+                        {
+                            xtype: 'fieldcontainer',
+                            fieldLabel: gettext('or from URL'),
+                            labelWidth: 80,
+                            layout: { type: 'hbox', align: 'middle' },
+                            items: [
+                                {
+                                    xtype: 'textfield',
+                                    itemId: 'brandUrl',
+                                    flex: 1,
+                                    emptyText: 'https://example.com/logo.svg',
+                                    enableKeyEvents: true,
+                                    listeners: {
+                                        specialkey: function (f, e) {
+                                            if (e.getKey() === e.ENTER) {
+                                                me.loadLogoUrl(f.getValue());
+                                            }
+                                        },
+                                    },
+                                },
+                                {
+                                    xtype: 'button',
+                                    text: gettext('Load'),
+                                    ui: 'default-toolbar',
+                                    margin: '0 0 0 6',
+                                    handler: function () {
+                                        me.loadLogoUrl(me.down('#brandUrl').getValue());
+                                    },
+                                },
+                            ],
+                        },
+                        {
+                            xtype: 'component',
+                            cls: 'mb-note',
+                            html: gettext('Apply saves this on the node, for everyone who opens it, with any theme. Upload a file or load one from a URL (SVG, PNG, JPG, WebP or GIF): it is redrawn as a PNG in this browser and only that PNG is sent. Other nodes in a cluster keep their own.'),
+                        },
+                    ],
+                    listeners: {
+                        afterrender: function () {
+                            me.showBrandPreview(brandLogo);
+                        },
+                    },
+                };
+            },
+
+            showBrandPreview: function (src) {
+                var c = this.down('#brandPreview');
+                if (c) {
+                    c.update(src
+                        ? '<img src="' + Ext.String.htmlEncode(src) + '" style="width:200px;height:35px;object-fit:contain;object-position:left center;display:block">'
+                        : '<div style="font-size:11px;opacity:.7;line-height:35px;padding-left:8px">' + gettext('Proxmox logo') + '</div>');
+                }
+            },
+
+            // any PNG or SVG is redrawn on a canvas at header size and sent as a PNG: nothing in the
+            // file but its pixels reaches the node
+            readLogo: function (file, name) {
+                var me = this;
+                if (!file) {
+                    return;
+                }
+                name = name || file.name || '';
+                var type = String(file.type || '').toLowerCase();
+                var isSvg = /svg/.test(type) || /\.svg$/i.test(name);
+                var isRaster = /^image\/(png|jpeg|webp|gif)$/.test(type) || /\.(png|jpe?g|webp|gif)$/i.test(name);
+                if (!isSvg && !isRaster) {
+                    Ext.Msg.alert(gettext('Error'), gettext('Choose an SVG, PNG, JPG, WebP or GIF image.'));
+                    return;
+                }
+                if (file.size > 5 * 1024 * 1024) {
+                    Ext.Msg.alert(gettext('Error'), gettext('That image is larger than 5 MB.'));
+                    return;
+                }
+                if (isSvg && !/svg/.test(type)) {
+                    // a site that serves its SVG as text: an <img> only reads it with the SVG type
+                    file = new Blob([file], { type: 'image/svg+xml' });
+                }
+                var url = URL.createObjectURL(file);
+                var img = new Image();
+                img.onload = function () {
+                    var w = img.naturalWidth || 400;
+                    var h = img.naturalHeight || 70;
+                    // twice the 200 x 35 header box, for sharp edges on high-DPI screens; a small PNG keeps its size
+                    var scale = Math.min(400 / w, 70 / h);
+                    if (!isSvg) {
+                        scale = Math.min(1, scale);
+                    }
+                    var c = document.createElement('canvas');
+                    c.width = Math.max(1, Math.round(w * scale));
+                    c.height = Math.max(1, Math.round(h * scale));
+                    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+                    URL.revokeObjectURL(url);
+                    var data = c.toDataURL('image/png');
+                    me.brandPng = data.replace(/^data:image\/png;base64,/, '');
+                    me.brandDelete = false;
+                    me.showBrandPreview(data);
+                };
+                img.onerror = function () {
+                    URL.revokeObjectURL(url);
+                    Ext.Msg.alert(gettext('Error'), gettext('That image could not be read.'));
+                };
+                img.src = url;
+            },
+
+            // Fetched by this browser, not the node: it works for sites that allow it (CORS), and the
+            // image then goes through readLogo like an upload. The URL itself is not kept.
+            loadLogoUrl: function (url) {
+                var me = this;
+                url = Ext.String.trim(url || '');
+                var fail = function (msg) {
+                    Ext.Msg.alert(gettext('Error'), msg);
+                };
+                if (!/^https:\/\/[^\s]+$/i.test(url)) {
+                    fail(gettext('Enter an https:// address of an image.'));
+                    return;
+                }
+                if (!window.fetch) {
+                    fail(gettext('This browser cannot load images from a URL. Download it and upload the file instead.'));
+                    return;
+                }
+                me.mask(gettext('Loading...'), 'x-mask-loading');
+                window.fetch(url, { mode: 'cors', credentials: 'omit', cache: 'no-store' })
+                    .then(function (r) {
+                        if (!r.ok) {
+                            throw new Error('HTTP ' + r.status);
+                        }
+                        return r.blob();
+                    })
+                    .then(function (blob) {
+                        me.unmask();
+                        me.readLogo(blob, url.replace(/[?#].*$/, ''));
+                    })
+                    .catch(function (e) {
+                        me.unmask();
+                        fail(Ext.String.htmlEncode(
+                            /^HTTP /.test(e.message)
+                                ? Ext.String.format(gettext('The site answered {0}.'), e.message)
+                                : gettext('That site does not let other pages load its images (CORS), or it could not be reached. Download the image and upload the file instead.')));
+                    });
+            },
+
+            // Saves the node header when it was changed, then calls done; nothing is sent otherwise
+            saveBrand: function (done) {
+                var me = this;
+                var tf = me.down('#brandTitle');
+                if (!me.canBrand || !tf) {
+                    done();
+                    return;
+                }
+                var title = Ext.String.trim(tf.getValue() || '');
+                if (title === brandTitle && !me.brandPng && !me.brandDelete) {
+                    done();
+                    return;
+                }
+                if (!tf.isValid()) {
+                    return;
+                }
+                var params = {};
+                var del = [];
+                if (title) {
+                    params.title = title;
+                } else {
+                    del.push('title');
+                }
+                if (me.brandPng) {
+                    params.png = me.brandPng;
+                } else if (me.brandDelete) {
+                    del.push('logo');
+                }
+                if (del.length) {
+                    params['delete'] = del.join(',');
+                }
+                Proxmox.Utils.API2Request({
+                    url: '/nodes/' + encodeURIComponent(Proxmox.NodeName) + '/marleybop-brand',
+                    method: 'PUT',
+                    params: params,
+                    waitMsgTarget: me,
+                    success: function () {
+                        me.brandPng = null;
+                        me.brandDelete = false;
+                        // update this browser's copy first, so the reloaded page paints the new header at once
+                        var finished = false;
+                        var finish = function () {
+                            if (!finished) {
+                                finished = true;
+                                done();
+                            }
+                        };
+                        refreshBrand(finish);
+                        setTimeout(finish, 3000);
+                    },
+                    failure: function (response) {
+                        Ext.Msg.alert(gettext('Error'), response.htmlStatus);
+                    },
                 });
             },
 
@@ -737,6 +1157,39 @@
         } catch (e) {
             if (window.console) {
                 console.warn('Marleybop themes: logo colours not applied', e);
+            }
+        }
+        try {
+            if (Ext.ClassManager.get('PVE.StdWorkspace')) {
+                Ext.define('Marleybop.override.StdWorkspace', {
+                    override: 'PVE.StdWorkspace',
+                    // the login page shows the header before the version is known
+                    initComponent: function () {
+                        this.callParent(arguments);
+                        paintVersionInfo(this.query('#versioninfo')[0]);
+                    },
+                    updateVersionInfo: function () {
+                        if (!paintVersionInfo(this.query('#versioninfo')[0])) {
+                            this.callParent(arguments);
+                        }
+                    },
+                });
+            }
+            // the header may already be drawn
+            paintVersionInfo();
+            paintTabTitle();
+            var t = document.querySelector('title');
+            if (t && window.MutationObserver) {
+                new MutationObserver(function () {
+                    if (brandTitle) {
+                        paintTabTitle();
+                    }
+                }).observe(t, { childList: true, characterData: true, subtree: true });
+            }
+            refreshBrand();
+        } catch (e) {
+            if (window.console) {
+                console.warn('Marleybop themes: title not applied', e);
             }
         }
         try {

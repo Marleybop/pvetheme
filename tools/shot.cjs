@@ -145,7 +145,7 @@ function anonymise(extra) {
   const browser = await chromium.launch({ channel: args.channel || 'msedge', headless: true });
   const host = new URL(base).hostname;
   const scrub = args.scrub ? String(args.scrub).split(',').map(p => p.split('=')) : [];
-  const types = { '.css': 'text/css', '.js': 'application/javascript', '.woff2': 'font/woff2' };
+  const types = { '.css': 'text/css', '.js': 'application/javascript', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
   async function context(loggedIn) {
     const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1600, height: 1000 }, colorScheme: args.scheme || 'dark' });

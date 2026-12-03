@@ -19,6 +19,7 @@ ETC=${MB_ETC_DIR:-/etc/pvetheme}
 CUSTOM=$ETC/themes
 HOOK=${MB_APT_HOOK:-/etc/apt/apt.conf.d/99pvetheme}
 BIN=${MB_BIN:-/usr/local/sbin/pvetheme}
+BRAND_API=${MB_PERL_DIR:-/usr/share/perl5/PVE/API2}/MarleybopBrand.pm
 
 # the Proxmox server only accepts theme names made of lowercase segments of at most 10 letters
 KEY_RE='^[a-z]{1,10}(-[a-z]{1,10}){0,5}$'
@@ -115,6 +116,31 @@ options_json() {
 font_file() { local f; for f in "$ETC"/userfont.*; do if [ -f "$f" ]; then echo "$f"; return 0; fi; done; return 0; }
 font_family() { [ -f "$ETC/options" ] || return 0; sed -n 's/^fontName=//p' "$ETC/options" | head -n 1; }
 
+# Branding from "pvetheme logo" and "pvetheme title": the same for every browser and every theme.
+TITLE_RE='^[A-Za-z0-9 &()._,+:/-]{1,40}$'
+logo_file() { local f; for f in "$ETC"/userlogo.*; do if [ -f "$f" ]; then echo "$f"; return 0; fi; done; return 0; }
+brand_title() { [ -f "$ETC/brand" ] || return 0; sed -n 's/^title=//p' "$ETC/brand" | head -n 1; }
+brand_json() {
+    local lf t out='' sep=''
+    lf=$(logo_file); t=$(brand_title)
+    # the checksum is the cache key, so a new logo shows without a hard refresh
+    if [ -n "$lf" ]; then out+="\"logo\":\"marleybop-userlogo.${lf##*.}?v=$(cksum < "$lf" | cut -d' ' -f1)\""; sep=','; fi
+    if [ -n "$t" ] && [[ $t =~ $TITLE_RE ]]; then out+="$sep\"title\":\"$t\""; sep=','; fi
+    if upload_patched; then out+="$sep\"upload\":true"; fi
+    printf '{%s}' "$out"
+}
+# The logo file and marleybop-brand.js (the JSON above), which every page fetches fresh: so a
+# change shows for everyone without rebuilding the themes or reloading anything.
+write_brand() {
+    local lf tmp
+    rm -f "$THEMES"/marleybop-userlogo.*
+    lf=$(logo_file)
+    if [ -n "$lf" ]; then install -m 0644 "$lf" "$THEMES/marleybop-userlogo.${lf##*.}"; fi
+    tmp=$(mktemp); brand_json > "$tmp"
+    put "$tmp" "$THEMES/marleybop-brand.js" || true
+    chmod 0644 "$THEMES/marleybop-brand.js"
+}
+
 # Writes one theme's stylesheet to stdout. Needs T loaded.
 emit_theme() { # emit_theme <key>
     local key=$1 c ff
@@ -210,6 +236,7 @@ install_assets() {
     rm -f "$THEMES"/marleybop-userfont.*
     ff=$(font_file)
     if [ -n "$ff" ]; then tmp=$(mktemp); cat "$ff" > "$tmp"; put "$tmp" "$THEMES/marleybop-userfont.${ff##*.}" || true; fi
+    write_brand
     tmp=$(mktemp)
     {
         printf '/* %s %s: generated, do not edit. */\n' "$MARK" "$VERSION"
@@ -315,6 +342,56 @@ unpatch_nodes() {
     put "$tmp" "$NODES"
 }
 
+# Logo and title upload from the theme picker: a small API module mounted at /nodes/{node}/marleybop-brand
+# (off unless asked for). The mount is two lines of Perl in Nodes.pm; the module calls pvetheme logo/title.
+upload_wanted() { [ "$(cat "$ETC/upload" 2>/dev/null)" = on ]; }
+upload_patched() { [ -f "$NODES" ] && grep -q "# $MARK upload\$" "$NODES"; }
+# Returns 0 when Nodes.pm was changed.
+patch_upload() {
+    local tmp mod=1
+    [ -f "$NODES" ] || { warn "$NODES not found; logo upload not enabled"; return 1; }
+    # the module is always refreshed, so an update reaches it even when the mount is already there
+    tmp=$(mktemp); cat "$SHARE/brand-api.pm" > "$tmp"
+    if [ -z "${MB_TEST:-}" ] && ! perl -I/usr/share/perl5 -c "$tmp" >/dev/null 2>&1; then
+        rm -f "$tmp"; warn "the upload module did not compile on this node; logo upload not enabled, nothing changed"; return 1
+    fi
+    mkdir -p "$(dirname "$BRAND_API")"
+    # a changed module counts as a change, so the API daemons reload and pick it up
+    if put "$tmp" "$BRAND_API"; then mod=0; fi
+    chmod 0644 "$BRAND_API"
+    upload_patched && return $mod
+    grep -q '^package PVE::API2::Nodes;$' "$NODES" || { warn "this pve-manager version has a different node API layout; logo upload not enabled, nothing changed"; return 1; }
+    tmp=$(mktemp --suffix=.pm)
+    awk -v m="# $MARK upload" '
+        !done && /^package PVE::API2::Nodes;$/ {
+            print m
+            print "eval { require PVE::API2::MarleybopBrand; __PACKAGE__->register_method({ subclass => \"PVE::API2::MarleybopBrand\", path => \"marleybop-brand\" }); 1 } or warn \"pvetheme: logo upload not available: $@\";"
+            print m " END"
+            print ""
+            done = 1
+        }
+        { print }' "$NODES" > "$tmp"
+    if [ -z "${MB_TEST:-}" ] && ! perl -I/usr/share/perl5 -c "$tmp" >/dev/null 2>&1; then
+        rm -f "$tmp"; warn "the patched node API did not compile; logo upload not enabled, nothing changed"; return 1
+    fi
+    mkdir -p "$ETC/backup"; [ -f "$ETC/backup/Nodes.pm" ] || cp -p "$NODES" "$ETC/backup/Nodes.pm"
+    put "$tmp" "$NODES"
+}
+unpatch_upload() {
+    local changed=1 tmp
+    if upload_patched; then
+        tmp=$(mktemp)
+        awk -v s="# $MARK upload" -v e="# $MARK upload END" '
+            skip == 0 && $0 == s { skip = 1; next }
+            skip == 1 { if ($0 == e) skip = 2; next }
+            skip == 2 { skip = 0; if ($0 == "") next }
+            { print }' "$NODES" > "$tmp"
+        put "$tmp" "$NODES" && changed=0
+    fi
+    rm -f "$BRAND_API"
+    return $changed
+}
+
 backup_once() { # keep one untouched copy of each file we edit, per package version
     local ver dir
     ver=$(dpkg-query -W -f='${Version}' pve-manager 2>/dev/null || echo unknown)_$(dpkg-query -W -f='${Version}' proxmox-widget-toolkit 2>/dev/null || echo unknown)
@@ -352,14 +429,20 @@ apply_all() {
     mkdir -p "$ETC" "$CUSTOM"
     backup_once
     build_all
-    install_assets
-    if patch_lib; then CHANGED=1; fi
-    if patch_tpl; then CHANGED=1; fi
     if sensors_wanted; then
         if patch_nodes; then API_CHANGED=1; fi
     else
         if unpatch_nodes; then API_CHANGED=1; fi
     fi
+    if upload_wanted; then
+        if patch_upload; then API_CHANGED=1; fi
+    else
+        if unpatch_upload; then API_CHANGED=1; fi
+    fi
+    # after the API patches: the helper says whether the upload is there
+    install_assets
+    if patch_lib; then CHANGED=1; fi
+    if patch_tpl; then CHANGED=1; fi
     install_hook
 }
 reload_changed() { if [ "$API_CHANGED" = 1 ]; then reload_api; else reload_ui; fi; }
@@ -408,8 +491,9 @@ cmd_uninstall() {
     unpatch_lib; ok "removed from the Color Theme list"
     unpatch_tpl || true; ok "page template restored"
     if unpatch_nodes; then API_CHANGED=1; ok "temperature readout removed from the node status code"; fi
+    if unpatch_upload; then API_CHANGED=1; ok "logo upload removed from the node API"; fi
     remove_generated
-    rm -f "$JS" "$THEMES"/marleybop-*.woff2 "$THEMES"/marleybop-userfont.*; ok "theme files removed"
+    rm -f "$JS" "$THEMES"/marleybop-*.woff2 "$THEMES"/marleybop-userfont.* "$THEMES"/marleybop-userlogo.* "$THEMES"/marleybop-brand.js; ok "theme files removed"
     rm -f "$HOOK" "$BIN"; ok "apt hook removed"
     if ls "$CUSTOM"/*.theme >/dev/null 2>&1; then
         find "$ETC" -mindepth 1 -maxdepth 1 ! -name themes -exec rm -rf {} +
@@ -432,6 +516,9 @@ cmd_status() {
     s=no; [ -f "$TPL" ] && grep -q "<!-- $MARK -->" "$TPL" && s=yes; say "  template patched  $s"
     say "  default theme     $(get_default)"
     say "  node options      $(options_json)"
+    s=$(logo_file); say "  logo              ${s:-Proxmox}"
+    s=$(brand_title); say "  title             ${s:-Virtual Environment}"
+    s=off; upload_patched && s=on; say "  logo upload       $s"
     s=off; nodes_patched && s=on; say "  temperatures      $s"
     s=no; [ -f "$HOOK" ] && s=yes; say "  apt hook          $s"
     say "  pve-manager       $(dpkg-query -W -f='${Version}' pve-manager 2>/dev/null || echo '?')"
@@ -532,6 +619,48 @@ cmd_font() {
     else say "Font set to \"$family\". It shows on computers that have that font installed."; fi
 }
 
+# pvetheme logo <file> | none: your own logo in the page header, for every browser and theme
+cmd_logo() {
+    need_root; need_pve
+    local file=${1:-} ext s
+    [ -n "$file" ] || { s=$(logo_file); say "logo: ${s:-the Proxmox logo}"; say "set with: pvetheme logo <file.svg|.png>   (or: none)"; return 0; }
+    mkdir -p "$ETC"
+    if [ "$file" = none ]; then
+        rm -f "$ETC"/userlogo.*
+    else
+        [ -f "$file" ] || die "no such file: $file"
+        ext=${file##*.}; ext=${ext,,}
+        # the only image types pveproxy serves with the right content type, besides .gif and .ico
+        case "$ext" in svg|png) ;; *) die "logo must be .svg or .png" ;; esac
+        [ "$(wc -c < "$file")" -le 1048576 ] || die "logo file is larger than 1 MB"
+        if [ "$ext" = svg ]; then head -c 4096 "$file" | grep -qi '<svg' || die "$file does not look like an SVG"; fi
+        if [ "$ext" = png ]; then [ "$(head -c 8 "$file" | od -An -tx1 | tr -d ' \n')" = 89504e470d0a1a0a ] || die "$file is not a PNG image"; fi
+        rm -f "$ETC"/userlogo.*
+        cp "$file" "$ETC/userlogo.$ext"; chmod 0644 "$ETC/userlogo.$ext"
+    fi
+    # only the logo and one small file change: no rebuild and no reload; pages pick it up when they next load
+    write_brand
+    if [ "$file" = none ]; then say "Logo back to Proxmox's own."
+    else say "Logo set. It shows in the page header for everyone (refresh the page once)."; fi
+}
+
+# pvetheme title "<text>" | none: replaces "Virtual Environment" next to the logo; the version stays
+cmd_title() {
+    need_root; need_pve
+    local title=${1:-} tmp s
+    [ -n "$title" ] || { s=$(brand_title); say "title: ${s:-Virtual Environment}"; say "set with: pvetheme title \"Your Name\"   (or: none)"; return 0; }
+    mkdir -p "$ETC"
+    tmp=$(mktemp); { grep -v '^title=' "$ETC/brand" 2>/dev/null || true; } > "$tmp"
+    if [ "$title" != none ]; then
+        [[ $title =~ $TITLE_RE ]] || { rm -f "$tmp"; die "title: up to 40 letters, digits, spaces and & ( ) . _ , + : / -"; }
+        echo "title=$title" >> "$tmp"
+    fi
+    cat "$tmp" > "$ETC/brand"; rm -f "$tmp"
+    write_brand
+    if [ "$title" = none ]; then say "Title back to \"Virtual Environment\"."
+    else say "Title set to \"$title\", with the Proxmox version beside it (refresh the page once)."; fi
+}
+
 cmd_sensors() {
     need_root; need_pve
     case "${1:-status}" in
@@ -554,6 +683,31 @@ cmd_sensors() {
             ;;
         status) if nodes_patched; then say "temperatures: on"; else say "temperatures: off   (turn on with: pvetheme sensors on)"; fi ;;
         *) die "usage: pvetheme sensors on|off|status" ;;
+    esac
+}
+
+# pvetheme upload on|off: the logo and title form in the theme picker, for users who may change the node
+cmd_upload() {
+    need_root; need_pve
+    case "${1:-status}" in
+        on)
+            mkdir -p "$ETC"; echo on > "$ETC/upload"
+            apply_all
+            upload_patched || { echo off > "$ETC/upload"; apply_all; die "the logo upload could not be enabled; nothing was changed"; }
+            reload_api
+            if [ -z "${MB_TEST:-}" ] && ! pvesh get "/nodes/$(hostname -s)/marleybop-brand" --output-format json >/dev/null 2>&1; then
+                echo off > "$ETC/upload"; apply_all; reload_api
+                die "the node API did not answer at /nodes/$(hostname -s)/marleybop-brand after the change; it was undone"
+            fi
+            say "Logo upload is on: users with Sys.Modify on this node see it in the theme picker (refresh the page once)."
+            ;;
+        off)
+            mkdir -p "$ETC"; echo off > "$ETC/upload"
+            apply_all; reload_changed
+            say "Logo upload is off; the node API is back to stock. A logo and title already set stay (pvetheme logo none / title none)."
+            ;;
+        status) if upload_patched; then say "logo upload: on"; else say "logo upload: off   (turn on with: pvetheme upload on)"; fi ;;
+        *) die "usage: pvetheme upload on|off|status" ;;
     esac
 }
 
@@ -589,6 +743,9 @@ Everyone picks their theme in the web UI: your user name (top right) > Color The
   pvetheme default [<name>|none]     theme for browsers that have not picked one
   pvetheme options [key=value ...]   starting accent, corners, density, font and logo for every browser
   pvetheme font "<family>" [file]    a font for every browser; with a file it is served from this node
+  pvetheme logo <file>|none          your own logo in the page header (.svg or .png)
+  pvetheme title "<text>"|none       your own title next to it; the Proxmox version stays, smaller
+  pvetheme upload on|off             set the logo and title from the theme picker (node admins only)
   pvetheme sensors on|off            temperatures and fans on the node Summary
   pvetheme new <name> [copy-from]    start your own theme in $CUSTOM
   pvetheme reapply                   rebuild everything (after editing a theme)
@@ -610,7 +767,10 @@ case "$cmd" in
     default)   cmd_default "$@" ;;
     options)   cmd_options "$@" ;;
     font)      cmd_font "$@" ;;
+    logo)      cmd_logo "$@" ;;
+    title)     cmd_title "$@" ;;
     sensors)   cmd_sensors "$@" ;;
+    upload)    cmd_upload "$@" ;;
     new)       cmd_new "$@" ;;
     check)     cmd_check ;;
     update)    cmd_update ;;

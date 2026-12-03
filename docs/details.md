@@ -8,12 +8,13 @@ they were (the self-test checks this).
 | Where | What |
 |---|---|
 | `/usr/local/share/pvetheme/` | The engine: `apply.sh`, the style layer, the palettes. `/usr/local/sbin/pvetheme` links to it |
-| `/usr/share/javascript/proxmox-widget-toolkit/themes/` | One `theme-*.css` per theme, five `marleybop-*.woff2` fonts, `marleybop-theme.js` |
+| `/usr/share/javascript/proxmox-widget-toolkit/themes/` | One `theme-*.css` per theme, five `marleybop-*.woff2` fonts, `marleybop-theme.js`, `marleybop-brand.js` (the logo and title, fetched fresh by every page), and your logo or font file when you set one |
 | `.../proxmox-widget-toolkit/proxmoxlib.js` | One line per theme in `theme_map`, so they are in the Color Theme list |
 | `/usr/share/pve-manager/index.html.tpl` | One `<script>` line; `-mb<version>` added to the theme stylesheet's cache key; the automatic dark theme points at the default theme |
 | `/etc/apt/apt.conf.d/99pvetheme` | Re-applies the edits after a Proxmox package update replaces those files |
-| `/etc/pvetheme/` | The default theme, node options, your own themes, and untouched copies of the edited files |
-| `/usr/share/perl5/PVE/API2/Nodes.pm` | Only with `pvetheme sensors on`: a block that adds temperature readings to the node status |
+| `/etc/pvetheme/` | The default theme, node options, your logo and title, your own themes, and untouched copies of the edited files |
+| `/usr/share/perl5/PVE/API2/Nodes.pm` | Only with `pvetheme sensors on`: a block that adds temperature readings to the node status. Only with `pvetheme upload on`: two lines that mount the upload module |
+| `/usr/share/perl5/PVE/API2/MarleybopBrand.pm` | Only with `pvetheme upload on`: the API behind the logo and title form in the picker |
 
 `pveproxy` is reloaded, not restarted, so open consoles stay connected. Themes from other tools in
 the same folder are left alone.
@@ -54,6 +55,7 @@ If the picker ever fails to open, Proxmox's own dialog opens instead.
 | `tools/gen-themes.sh` | The table the bundled palettes in `src/themes/` are written from |
 | `src/marleybop-theme.js` | Options, chart colours, picker, temperatures |
 | `src/sensors.pl` | The block added to the node status code |
+| `src/brand-api.pm` | The logo and title API that `pvetheme upload on` installs |
 | `src/apply.sh` | Build, install, re-apply, uninstall |
 | `build.sh` | Packs everything into `dist/install.sh` |
 | `test/run.sh` | Self-test against stand-in files; no node or root needed |

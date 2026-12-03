@@ -45,10 +45,15 @@ cat > "$W/Nodes.pm" <<'EOF'
         my $dinfo = df('/', 1); # output is bytes
 
         $res->{rootfs} = {};
+    }});
+
+package PVE::API2::Nodes;
+
+use strict;
 EOF
 cp "$W/Nodes.pm" "$W/nodes.orig"
 
-export MB_TEST=1 MB_NO_RELOAD=1 MB_WT_DIR="$W/wt" MB_TPL="$W/tpl" MB_ETC_DIR="$W/etc" MB_APT_HOOK="$W/apt/hook" MB_BIN="$W/bin" MB_NODES_PM="$W/Nodes.pm" MB_VERSION=9.9.9
+export MB_TEST=1 MB_NO_RELOAD=1 MB_WT_DIR="$W/wt" MB_TPL="$W/tpl" MB_ETC_DIR="$W/etc" MB_APT_HOOK="$W/apt/hook" MB_BIN="$W/bin" MB_NODES_PM="$W/Nodes.pm" MB_PERL_DIR="$W/perl" MB_VERSION=9.9.9
 run() { bash src/apply.sh "$@"; }
 n=0
 check() { n=$((n + 1)); if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; exit 1; fi; }
@@ -109,6 +114,23 @@ check "font none removes it"                                   '[ ! -f "$W/wt/th
 run options reset > /dev/null
 check "options reset clears them"                              'helper_head | grep -q "defaults: {},"'
 
+brand() { cat "$W/wt/themes/marleybop-brand.js"; }
+printf '<svg xmlns="http://www.w3.org/2000/svg"/>' > "$W/acme.svg"
+run logo "$W/acme.svg" > /dev/null
+run title "Acme Cloud & Co" > /dev/null
+check "logo is served, logo and title reach the brand file"    '[ -f "$W/wt/themes/marleybop-userlogo.svg" ] && brand | grep -q "^{\"logo\":\"marleybop-userlogo.svg?v=[0-9]*\",\"title\":\"Acme Cloud & Co\"}$"'
+check "branding stays out of the cached helper"                '! helper_head | grep -q "Acme\|userlogo"'
+check "the brand file is valid JSON"                           '! command -v node >/dev/null || node -e "JSON.parse(require(\"fs\").readFileSync(process.argv[1],\"utf8\"))" "$W/wt/themes/marleybop-brand.js"'
+printf 'hello' > "$W/no.svg"; printf 'GIF89a..' > "$W/no.png"
+check "a bad title or logo is refused"                         '! run title "x\"}<b>" > /dev/null 2>&1 && ! run logo "$W/no.svg" > /dev/null 2>&1 && ! run logo "$W/no.png" > /dev/null 2>&1 && ! run logo "$W/f.woff2" > /dev/null 2>&1'
+printf '\x89PNG\r\n\x1a\n....' > "$W/acme.png"
+run logo "$W/acme.png" > /dev/null
+check "a new logo replaces the old one"                        '[ -f "$W/wt/themes/marleybop-userlogo.png" ] && [ ! -f "$W/wt/themes/marleybop-userlogo.svg" ]'
+run title none > /dev/null
+check "title none removes it, the logo stays"                  'brand | grep -q "^{\"logo\":\"marleybop-userlogo.png?v=[0-9]*\"}$"'
+check "status shows the branding"                              'run status > "$W/st.txt" && grep -q "logo .*userlogo.png" "$W/st.txt"'
+check "reapply keeps the branding"                             'run reapply > /dev/null && brand | grep -q userlogo.png && [ -f "$W/wt/themes/marleybop-userlogo.png" ]'
+
 line_of() { grep -n "$1" "$W/Nodes.pm" | head -n 1 | cut -d: -f1; }
 perl_ok() {
     command -v perl >/dev/null || return 0
@@ -125,6 +147,26 @@ run sensors off > /dev/null
 check "sensors off restores the file byte for byte"            'cmp -s "$W/nodes.orig" "$W/Nodes.pm"'
 run sensors on > /dev/null
 
+# the logo upload: a module and two lines in Nodes.pm, with and without the temperature block
+up_ok() {
+    command -v perl >/dev/null || return 0
+    { echo 'package T; use strict; sub register_method {}'; sed -n '/pvetheme upload$/,/pvetheme upload END$/p' "$W/Nodes.pm"; echo '1;'; } > "$W/u.pl"
+    perl -c "$W/u.pl" 2>/dev/null
+}
+cp "$W/Nodes.pm" "$W/nodes.s"
+run upload on > /dev/null
+check "upload on mounts the module before the Nodes package"   '[ "$(line_of "upload END")" -lt "$(line_of "^package PVE::API2::Nodes;")" ] && cmp -s src/brand-api.pm "$W/perl/MarleybopBrand.pm"'
+check "the mount line compiles"                                'up_ok'
+check "the brand file tells the picker"                        'brand | grep -q "\"upload\":true}$" && run status > "$W/st.txt" && grep -q "logo upload .*on" "$W/st.txt"'
+cp "$W/Nodes.pm" "$W/nodes.u"; cp "$W/nodes.orig" "$W/Nodes.pm"
+run reapply > /dev/null
+check "reapply puts both blocks back after an update"          'cmp -s "$W/nodes.u" "$W/Nodes.pm"'
+run upload off > /dev/null
+check "upload off restores the file byte for byte"             'cmp -s "$W/nodes.s" "$W/Nodes.pm" && [ ! -e "$W/perl/MarleybopBrand.pm" ] && ! brand | grep -q upload'
+run sensors off > /dev/null; run upload on > /dev/null; run upload off > /dev/null
+check "upload on/off alone leaves Nodes.pm as it was"          'cmp -s "$W/nodes.orig" "$W/Nodes.pm"'
+run sensors on > /dev/null; run upload on > /dev/null
+
 # another tool's theme must survive everything
 echo '/*!Someone Else*/' > "$W/wt/themes/theme-other.css"
 run reapply > /dev/null
@@ -134,7 +176,7 @@ run uninstall > /dev/null
 check "uninstall restores proxmoxlib.js byte for byte"         'cmp -s "$W/lib.orig" "$W/wt/proxmoxlib.js"'
 check "uninstall restores the template byte for byte"          'cmp -s "$W/tpl.orig" "$W/tpl"'
 check "uninstall removes only its own files"                   '[ "$(ls "$W/wt/themes" | tr "\n" " ")" = "theme-other.css theme-proxmox-dark.css " ]'
-check "uninstall restores the node status code"                'cmp -s "$W/nodes.orig" "$W/Nodes.pm"'
+check "uninstall restores the node code and removes the module" 'cmp -s "$W/nodes.orig" "$W/Nodes.pm" && [ ! -e "$W/perl/MarleybopBrand.pm" ]'
 check "uninstall keeps your own themes"                        '[ -f "$W/etc/themes/my-theme.theme" ] && [ ! -e "$W/apt/hook" ]'
 
 echo "$n checks passed"
