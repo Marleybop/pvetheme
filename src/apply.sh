@@ -144,7 +144,9 @@ emit_theme() { # emit_theme <key>
     if [ "${T[mode]}" = light ]; then
         printf '  --mb-tool-filter: grayscale(1) brightness(0.75);\n  --mb-tool-filter-hover: grayscale(1) brightness(0.35);\n  --mb-sprite-filter: none;\n'
         printf '  --mb-mask: rgba(20, 22, 25, 0.32);\n  --mb-shadow: 0 14px 40px 2px rgba(20, 22, 25, 0.22);\n  color-scheme: light;\n'
+        printf '  --mb-term-blue: #1f5fbf;\n  --mb-term-magenta: #8e44ad;\n  --mb-term-cyan: #117a8b;\n'
     else
+        printf '  --mb-term-blue: #7fb2ff;\n  --mb-term-magenta: #d39bf0;\n  --mb-term-cyan: #5fd0e0;\n'
         printf '  --mb-tool-filter: grayscale(1) brightness(1.9);\n  --mb-tool-filter-hover: grayscale(1) brightness(2.4);\n  --mb-sprite-filter: none;\n'
         printf '  --mb-mask: rgba(0, 0, 0, 0.6);\n  --mb-shadow: 0 18px 50px 4px rgba(0, 0, 0, 0.6);\n  color-scheme: dark;\n'
     fi

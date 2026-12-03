@@ -47,6 +47,16 @@ s/#ff4d4d\b/var(--mb-bad)/gI
 s/#640\b/var(--mb-warning-row)/gI
 s/#521414\b/var(--mb-invalid-row)/gI
 
+# task log and journal colours (in widget-toolkit 5.2.23, not in 5.1.2); the hues with no theme colour
+# take Proxmox's own light or dark value, set per mode by apply.sh
+s/#aaaaaa\b/var(--mb-muted)/gI
+s/#ff7a7a\b/var(--mb-bad)/gI
+s/#ffb454\b/var(--mb-warn)/gI
+s/#6fcf6f\b/var(--mb-good)/gI
+s/#7fb2ff\b/var(--mb-term-blue)/gI
+s/#d39bf0\b/var(--mb-term-magenta)/gI
+s/#5fd0e0\b/var(--mb-term-cyan)/gI
+
 # translucent masks
 s/rgba(38, *38, *38, *[0-9.]*)/var(--mb-mask)/gI
 s/rgba(51, *51, *51, *[0-9.]*)/var(--mb-border)/gI
