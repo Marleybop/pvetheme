@@ -13,6 +13,8 @@
 //   --options a=b,.. the per-browser options: accent=#6db04a,radius=round,density=compact,font=system
 //   --anonymize      replace guest names, addresses and the user name before each shot
 //   --scrub a=b,c=d  extra text replacements for --anonymize
+//   --ssh-key <file> log in to the node with this key only (no SSH agent)
+//   --user <id>      the user the ticket is minted for (default marleybop-theme@pve)
 //
 // Login: a ticket for a password-less read-only user is minted over SSH (root on the node):
 //   pveum user add marleybop-theme@pve && pveum acl modify / -user marleybop-theme@pve -role PVEAuditor
@@ -116,18 +118,30 @@ function anonymise(extra) {
     out = out.replace(/\benx[0-9a-f]{12}\b/g, 'enp3s0');
     return out;
   };
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  let node;
-  while ((node = walker.nextNode())) {
-    const v = fix(node.nodeValue);
-    if (v !== node.nodeValue) node.nodeValue = v;
-  }
+  const fixText = n => { const v = fix(n.nodeValue); if (v !== n.nodeValue) n.nodeValue = v; };
+  const fixTree = root => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) fixText(node);
+  };
+  fixTree(document.body);
   document.querySelectorAll('input, textarea').forEach(i => { const v = fix(i.value || ''); if (v !== i.value) i.value = v; });
+  // The UI redraws text as it polls (the node title, uptime, task list), which would put the real
+  // names back between this call and the screenshot: keep fixing whatever changes from now on.
+  if (!window.__mbObs) {
+    window.__mbObs = new MutationObserver(ms => ms.forEach(m => {
+      if (m.type === 'characterData') fixText(m.target);
+      else m.addedNodes.forEach(n => n.nodeType === 3 ? fixText(n) : n.nodeType === 1 && fixTree(n));
+    }));
+    window.__mbObs.observe(document.body, { subtree: true, childList: true, characterData: true });
+  }
 }
 
 (async () => {
   const perl = `perl -MPVE::AccessControl -e 'print PVE::AccessControl::assemble_ticket(shift)' '${user}'`;
-  const ticket = execFileSync('ssh', ['-o', 'BatchMode=yes', sshHost, perl], { encoding: 'utf8' }).trim();
+  // --ssh-key <file>: use this key only, not an SSH agent
+  const sshOpts = args['ssh-key'] ? ['-i', args['ssh-key'], '-o', 'IdentityAgent=none'] : [];
+  const ticket = execFileSync('ssh', [...sshOpts, '-o', 'BatchMode=yes', sshHost, perl], { encoding: 'utf8' }).trim();
   const browser = await chromium.launch({ channel: args.channel || 'msedge', headless: true });
   const host = new URL(base).hostname;
   const scrub = args.scrub ? String(args.scrub).split(',').map(p => p.split('=')) : [];
