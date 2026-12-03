@@ -6,7 +6,7 @@
   <a href="https://github.com/Marleybop/pvetheme/releases"><img alt="Version" src="https://img.shields.io/github/v/tag/Marleybop/pvetheme?label=version&style=flat-square&color=3A3E44"></a>
   <img alt="Proxmox VE 8 and 9" src="https://img.shields.io/badge/Proxmox%20VE-8%20%7C%209-E57000?style=flat-square&logo=proxmox&logoColor=white">
   <img alt="26 themes" src="https://img.shields.io/badge/themes-26-3A3E44?style=flat-square">
-  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/github/license/Marleybop/pvetheme?style=flat-square&color=3A3E44"></a>
+  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-3A3E44?style=flat-square"></a>
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@
 
 ## Why
 
-|   |   |
+| Feature | |
 |---|---|
 | **26 themes** | Marleybop, Nord, Catppuccin, Gruvbox, Solarized, GitHub, Rosé Pine, Everforest, Ayu, Dracula, Tokyo Night, One Dark, Monokai, Kanagawa |
 | **Picker in the UI** | Preview a theme live, then set accent, corners, density, font and logo. Saved per browser, so everyone gets their own |
